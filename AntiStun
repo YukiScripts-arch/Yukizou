@@ -1,0 +1,159 @@
+local Players = game:GetService("Players")
+local RunService = game:GetService("RunService")
+
+local localPlayer = Players.LocalPlayer
+local playerGui = localPlayer:WaitForChild("PlayerGui")
+
+local previous = playerGui:FindFirstChild("AntiStunUI")
+while previous do
+  previous:Destroy()
+  previous = playerGui:FindFirstChild("AntiStunUI")
+end
+
+local enabled = true
+
+local function getCharacter()
+  return localPlayer.Character
+end
+
+local function isPlaying()
+  return localPlayer:GetAttribute("MatchState") == "Playing"
+end
+
+local function neutralizeStun()
+  if not enabled then
+    return
+  end
+  local character = getCharacter()
+  if not character then
+    return
+  end
+  local speedMultipliers = character:FindFirstChild("SpeedMultipliers")
+  local stun = speedMultipliers and speedMultipliers:FindFirstChild("Stunned")
+  if not stun then
+    return
+  end
+  if stun:IsA("NumberValue") and stun.Value < 1 then
+    stun.Value = 1
+  end
+  local humanoid = character:FindFirstChildOfClass("Humanoid")
+  if humanoid then
+    if humanoid.PlatformStand then
+      humanoid.PlatformStand = false
+    end
+    local state = humanoid:GetState()
+    if state == Enum.HumanoidStateType.PlatformStanding or state == Enum.HumanoidStateType.Physics then
+      humanoid:ChangeState(Enum.HumanoidStateType.Running)
+    end
+  end
+end
+
+RunService.Heartbeat:Connect(neutralizeStun)
+
+local gui = Instance.new("ScreenGui")
+gui.Name = "AntiStunUI"
+gui.ResetOnSpawn = false
+gui.DisplayOrder = 9
+
+local panel = Instance.new("Frame")
+panel.Name = "Panel"
+panel.AnchorPoint = Vector2.new(0.5, 0)
+panel.Position = UDim2.new(0.5, 0, 0, 140)
+panel.Size = UDim2.new(0, 160, 0, 60)
+panel.BackgroundColor3 = Color3.fromRGB(24, 24, 28)
+panel.BackgroundTransparency = 0.05
+panel.BorderSizePixel = 0
+panel.Active = true
+panel.Visible = false
+panel.Parent = gui
+
+local corner = Instance.new("UICorner")
+corner.CornerRadius = UDim.new(0, 8)
+corner.Parent = panel
+
+local stroke = Instance.new("UIStroke")
+stroke.Color = Color3.fromRGB(70, 70, 80)
+stroke.Thickness = 1
+stroke.Parent = panel
+
+local padding = Instance.new("UIPadding")
+padding.PaddingTop = UDim.new(0, 6)
+padding.PaddingBottom = UDim.new(0, 6)
+padding.PaddingLeft = UDim.new(0, 8)
+padding.PaddingRight = UDim.new(0, 8)
+padding.Parent = panel
+
+local header = Instance.new("TextLabel")
+header.Size = UDim2.new(1, 0, 0, 20)
+header.BackgroundTransparency = 1
+header.Text = "Anti Stun"
+header.TextColor3 = Color3.fromRGB(235, 235, 240)
+header.TextXAlignment = Enum.TextXAlignment.Left
+header.Font = Enum.Font.FredokaOne
+header.TextSize = 13
+header.Parent = panel
+
+local toggle = Instance.new("TextButton")
+toggle.Size = UDim2.new(1, 0, 0, 24)
+toggle.Position = UDim2.fromOffset(0, 26)
+toggle.BackgroundColor3 = Color3.fromRGB(46, 120, 70)
+toggle.BorderSizePixel = 0
+toggle.Text = "Anti Stun: ON"
+toggle.TextColor3 = Color3.fromRGB(240, 240, 245)
+toggle.Font = Enum.Font.FredokaOne
+toggle.TextSize = 12
+toggle.Parent = panel
+
+local toggleCorner = Instance.new("UICorner")
+toggleCorner.CornerRadius = UDim.new(0, 6)
+toggleCorner.Parent = toggle
+
+toggle.MouseButton1Click:Connect(function()
+  enabled = not enabled
+  toggle.Text = "Anti Stun: " .. (enabled and "ON" or "OFF")
+  toggle.BackgroundColor3 = enabled and Color3.fromRGB(46, 120, 70) or Color3.fromRGB(40, 40, 46)
+end)
+
+RunService.Heartbeat:Connect(function()
+  panel.Visible = isPlaying()
+end)
+
+local dragging = false
+local dragStart
+local startPosition
+
+header.InputBegan:Connect(function(input)
+  if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+    dragging = true
+    dragStart = input.Position
+    startPosition = panel.Position
+    input.Changed:Connect(function()
+      if input.UserInputState == Enum.UserInputState.End then
+        dragging = false
+      end
+    end)
+  end
+end)
+
+panel.InputChanged:Connect(function(input)
+  if dragging and (input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch) then
+    local delta = input.Position - dragStart
+    panel.Position = UDim2.new(
+      startPosition.X.Scale, startPosition.X.Offset + delta.X,
+      startPosition.Y.Scale, startPosition.Y.Offset + delta.Y
+    )
+  end
+end)
+
+gui.Parent = playerGui
+
+getgenv().AntiStun = {
+  setEnabled = function(value)
+    enabled = value
+    toggle.Text = "Anti Stun: " .. (enabled and "ON" or "OFF")
+    toggle.BackgroundColor3 = enabled and Color3.fromRGB(46, 120, 70) or Color3.fromRGB(40, 40, 46)
+  end,
+  isEnabled = function()
+    return enabled
+  end,
+}
