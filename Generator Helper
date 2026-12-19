@@ -1,0 +1,296 @@
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local RunService = game:GetService("RunService")
+
+local LOG = "bench_helper.log"
+local function log(msg) appendfile(LOG, tostring(msg) .. "\n") end
+log("=== Generator Helper loading ===")
+
+local okLoad, WindUI = pcall(function()
+	return loadstring(game:HttpGet("https://github.com/Footagesus/WindUI/releases/latest/download/main.lua"))()
+end)
+if not okLoad or not WindUI then
+	log("WindUI failed: " .. tostring(WindUI))
+	return "windui failed"
+end
+log("WindUI loaded")
+
+local SETTINGS = {
+	flow = {on = false},
+	connect = {on = false},
+	lock = {on = false},
+	gear = {on = false, ms = 80},
+}
+
+local running = true
+local rng = Random.new()
+
+local flowData = setmetatable({}, {__mode = "k"})
+local flowRenderers = setmetatable({}, {__mode = "k"})
+local connectRenderers = setmetatable({}, {__mode = "k"})
+local lastFlowBoard = nil
+local lastConnectBoard = nil
+local lockBoard = nil
+local lockCallbacks = nil
+local gearCallbacks = nil
+
+local DIRECTIONS = {{-1, 0}, {1, 0}, {0, -1}, {0, 1}}
+
+local function solveFlow(size, pairs)
+	local function idx(r, c) return (r - 1) * size + c end
+	local function rowcol(i) return (i - 1) // size + 1, (i - 1) % size + 1 end
+	local dots = {}
+	for p, pair in pairs do
+		dots[pair[1]] = p
+		dots[pair[2]] = p
+	end
+
+	local function bfs(a, b, p, occupied)
+		local dirs = table.clone(DIRECTIONS)
+		for i = #dirs, 2, -1 do
+			local j = rng:NextInteger(1, i)
+			dirs[i], dirs[j] = dirs[j], dirs[i]
+		end
+		local prev = {[a] = -1}
+		local queue = {a}
+		local head = 1
+		while head <= #queue do
+			local cell = queue[head]
+			head += 1
+			if cell == b then
+				local path = {}
+				local cur = b
+				while cur ~= -1 do
+					table.insert(path, 1, cur)
+					cur = prev[cur]
+				end
+				return path
+			end
+			local r, c = rowcol(cell)
+			for _, d in dirs do
+				local nr, nc = r + d[1], c + d[2]
+				if nr >= 1 and nr <= size and nc >= 1 and nc <= size then
+					local nxt = idx(nr, nc)
+					if not prev[nxt] then
+						local owner = occupied[nxt]
+						local dot = dots[nxt]
+						if not ((owner ~= nil and owner ~= p) or (dot ~= nil and dot ~= p)) then
+							prev[nxt] = cell
+							table.insert(queue, nxt)
+						end
+					end
+				end
+			end
+		end
+		return nil
+	end
+
+	local function attempt(order)
+		local occupied = {}
+		local paths = {}
+		local function rec(i)
+			if i > #order then return true end
+			local p = order[i]
+			local path = bfs(pairs[p][1], pairs[p][2], p, occupied)
+			if not path then return false end
+			for _, cell in path do occupied[cell] = p end
+			paths[p] = path
+			if rec(i + 1) then return true end
+			for _, cell in path do
+				if occupied[cell] == p then occupied[cell] = nil end
+			end
+			paths[p] = nil
+			return false
+		end
+		if rec(1) then return paths end
+		return nil
+	end
+
+	for attemptNo = 1, 40 do
+		local order = {}
+		for p = 1, #pairs do order[p] = p end
+		if attemptNo == 2 then
+			for i = 1, #order // 2 do
+				order[i], order[#order - i + 1] = order[#order - i + 1], order[i]
+			end
+		elseif attemptNo > 2 then
+			for i = #order, 2, -1 do
+				local j = rng:NextInteger(1, i)
+				order[i], order[j] = order[j], order[i]
+			end
+		end
+		local ok, paths = pcall(attempt, order)
+		if ok and paths then return paths end
+	end
+	return nil
+end
+
+local ConnectBoard = require(ReplicatedStorage.Modules.Minigames.ConnectBoard)
+local FlowBoard = require(ReplicatedStorage.Modules.Minigames.FlowBoard)
+local LockBoard = require(ReplicatedStorage.Modules.Minigames.LockBoard)
+local ConnectInput = require(ReplicatedStorage.Systems.Player.Game.Minigames.ConnectClientMinigame.ConnectInput)
+local ConnectRenderer = require(ReplicatedStorage.Systems.Player.Game.Minigames.ConnectClientMinigame.ConnectRenderer)
+local FlowInput = require(ReplicatedStorage.Systems.Player.Game.Minigames.FlowClientMinigame.FlowInput)
+local FlowRenderer = require(ReplicatedStorage.Systems.Player.Game.Minigames.FlowClientMinigame.FlowRenderer)
+local LockInput = require(ReplicatedStorage.Systems.Player.Game.Minigames.LockClientMinigame.LockInput)
+local GearInput = require(ReplicatedStorage.Systems.Player.Game.Minigames.GearClientMinigame.GearInput)
+
+local function autoFlow(board)
+	local solution = flowData[board]
+	if not solution then return end
+	local pending = {}
+	for p in board.Pairs do
+		if not board:IsConnected(p) then
+			table.insert(pending, p)
+		end
+	end
+	if #pending <= 1 then return end
+	local skip = pending[rng:NextInteger(1, #pending)]
+	for _, p in pending do
+		if p ~= skip then
+			board.Paths[p] = table.clone(solution[p])
+		end
+	end
+	board:__rebuild()
+	local renderer = flowRenderers[board]
+	if renderer then pcall(function() renderer:Render() end) end
+	log("flow auto-connected " .. (#pending - 1) .. " of " .. #pending)
+end
+
+local function autoConnect(board)
+	local list = {}
+	for i, mate in board.Mates do
+		if i < mate and not board.Links[i] then
+			table.insert(list, {i, mate})
+		end
+	end
+	if #list <= 1 then return end
+	local skip = rng:NextInteger(1, #list)
+	for k, pair in list do
+		if k ~= skip then
+			board:Connect(pair[1], pair[2])
+		end
+	end
+	local renderer = connectRenderers[board]
+	if renderer then pcall(function() renderer:Render() end) end
+	log("connect auto-connected " .. (#list - 1) .. " of " .. #list)
+end
+
+local origFlowNew = FlowBoard.new
+STATE.override(FlowBoard, "new", function(size, pairs)
+	local board = origFlowNew(size, pairs)
+	flowData[board] = solveFlow(size, pairs)
+	lastFlowBoard = board
+	log("flow board pairs=" .. #pairs .. (flowData[board] and " solved" or " unsolved"))
+	if SETTINGS.flow.on then autoFlow(board) end
+	return board
+end)
+
+local origFlowRenderer = FlowRenderer.new
+STATE.override(FlowRenderer, "new", function(ui, board, skip)
+	local renderer = origFlowRenderer(ui, board, skip)
+	flowRenderers[board] = renderer
+	return renderer
+end)
+
+local origConnectNew = ConnectBoard.new
+STATE.override(ConnectBoard, "new", function(blobs)
+	local board = origConnectNew(blobs)
+	lastConnectBoard = board
+	if SETTINGS.connect.on then autoConnect(board) end
+	return board
+end)
+
+local origConnectRenderer = ConnectRenderer.new
+STATE.override(ConnectRenderer, "new", function(ui, board, along)
+	local renderer = origConnectRenderer(ui, board, along)
+	connectRenderers[board] = renderer
+	return renderer
+end)
+
+local origLockNew = LockBoard.new
+STATE.override(LockBoard, "new", function(config)
+	local board = origLockNew(config)
+	lockBoard = board
+	return board
+end)
+
+local origLockInput = LockInput.new
+STATE.override(LockInput, "new", function(ui, callbacks)
+	lockCallbacks = callbacks
+	return origLockInput(ui, callbacks)
+end)
+
+local origGearInput = GearInput.new
+STATE.override(GearInput, "new", function(center, callbacks, console)
+	gearCallbacks = callbacks
+	return origGearInput(center, callbacks, console)
+end)
+
+local heartbeat = RunService.Heartbeat:Connect(function()
+	if SETTINGS.lock.on and lockBoard and lockCallbacks then
+		local now = workspace:GetServerTimeNow()
+		if lockBoard:IsOnTarget(lockBoard:AngleAt(now)) then
+			pcall(lockCallbacks.OnPress)
+		end
+	end
+end)
+
+task.spawn(function()
+	while running do
+		task.wait(SETTINGS.gear.ms / 1000)
+		if SETTINGS.gear.on and gearCallbacks then
+			pcall(gearCallbacks.OnTurn, 30)
+		end
+	end
+end)
+
+local Window = WindUI:CreateWindow({
+	Title = "Generator Helper",
+	Icon = "wrench",
+	Author = "by Yuki",
+	Size = UDim2.fromOffset(480, 380),
+	Theme = "Dark",
+})
+
+local Tab = Window:Tab({Title = "Minigames", Icon = "gamepad-2"})
+
+Tab:Toggle({
+	Title = "Flow",
+	Value = false,
+	Callback = function(state)
+		SETTINGS.flow.on = state
+		if state and lastFlowBoard then autoFlow(lastFlowBoard) end
+	end,
+})
+Tab:Toggle({
+	Title = "Connect",
+	Value = false,
+	Callback = function(state)
+		SETTINGS.connect.on = state
+		if state and lastConnectBoard then autoConnect(lastConnectBoard) end
+	end,
+})
+Tab:Toggle({
+	Title = "Auto Lock",
+	Value = false,
+	Callback = function(state) SETTINGS.lock.on = state end,
+})
+Tab:Toggle({
+	Title = "Auto Gear",
+	Value = false,
+	Callback = function(state) SETTINGS.gear.on = state end,
+})
+Tab:Slider({
+	Title = "Gear interval (ms)",
+	Value = {Min = 10, Max = 1000, Default = 80},
+	Step = 10,
+	Callback = function(value) SETTINGS.gear.ms = value end,
+})
+
+log("Generator Helper ready")
+
+STATE.onCleanup(function()
+	running = false
+	heartbeat:Disconnect()
+	log("Generator Helper unloaded")
+end)
