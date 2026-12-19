@@ -1,0 +1,9 @@
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local Sprinting = require(ReplicatedStorage.Systems.Character.Game.Sprinting)
+
+task.spawn(function()
+	while true do
+		Sprinting.timeUntilStaminaRecovers = 0
+		task.wait(0.05)
+	end
+end)
