@@ -1,0 +1,23 @@
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local LocalPlayer = game.Players.LocalPlayer
+
+local QTE = require(ReplicatedStorage.Assets.Killers.Azure.Config.cl_WorkaroundModules.cl_ConstructQTE)
+
+local origDestroy = QTE.Destroy
+QTE.Destroy = function(self, ...)
+	if typeof(self) == "table" and self.FailedAttempts and self.FailedAttempts > 1 and (self.Progress or 0) < 99 then
+		self.FailedAttempts = 1
+		return
+	end
+	return origDestroy(self, ...)
+end
+
+task.spawn(function()
+	while true do
+		local character = LocalPlayer.Character
+		if character and character:GetAttribute("AzureQTEActive") then
+			character:SetAttribute("AzureQTEFailFlag", nil)
+		end
+		task.wait(0.1)
+	end
+end)
