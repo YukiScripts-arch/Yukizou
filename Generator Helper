@@ -1,24 +1,17 @@
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local RunService = game:GetService("RunService")
+local UserInputService = game:GetService("UserInputService")
 
 local LOG = "bench_helper.log"
-local function log(msg) appendfile(LOG, tostring(msg) .. "\n") end
+local function log(msg) pcall(appendfile, LOG, tostring(msg) .. "\n") end
 log("=== Generator Helper loading ===")
-
-local okLoad, WindUI = pcall(function()
-	return loadstring(game:HttpGet("https://github.com/Footagesus/WindUI/releases/latest/download/main.lua"))()
-end)
-if not okLoad or not WindUI then
-	log("WindUI failed: " .. tostring(WindUI))
-	return "windui failed"
-end
-log("WindUI loaded")
 
 local SETTINGS = {
 	flow = {on = false},
 	connect = {on = false},
 	lock = {on = false},
-	gear = {on = false, ms = 80},
+	gear = {on = false, ms = 35},
+	gearEsp = {on = false},
 }
 
 local running = true
@@ -189,6 +182,10 @@ local origFlowRenderer = FlowRenderer.new
 STATE.override(FlowRenderer, "new", function(ui, board, skip)
 	local renderer = origFlowRenderer(ui, board, skip)
 	flowRenderers[board] = renderer
+	if SETTINGS.flow.on then
+		autoFlow(board)
+		pcall(function() renderer:Render() end)
+	end
 	return renderer
 end)
 
@@ -204,6 +201,10 @@ local origConnectRenderer = ConnectRenderer.new
 STATE.override(ConnectRenderer, "new", function(ui, board, along)
 	local renderer = origConnectRenderer(ui, board, along)
 	connectRenderers[board] = renderer
+	if SETTINGS.connect.on then
+		autoConnect(board)
+		pcall(function() renderer:Render() end)
+	end
 	return renderer
 end)
 
@@ -244,53 +245,247 @@ task.spawn(function()
 	end
 end)
 
-local Window = WindUI:CreateWindow({
-	Title = "Generator Helper",
-	Icon = "wrench",
-	Author = "by Yuki",
-	Size = UDim2.fromOffset(480, 380),
-	Theme = "Dark",
-})
+-- ---------------------------------------------------------------------------
+-- Gear ESP
+-- ---------------------------------------------------------------------------
+local GEAR_ESP_RANGE = 1000
+local GEAR_ESP_REFRESH = 0.25
+local GEAR_ESP_SWEEP = 5
 
-local Tab = Window:Tab({Title = "Minigames", Icon = "gamepad-2"})
+for _, child in workspace.CurrentCamera:GetChildren() do
+	if child.Name == "BenchGearEsp" then
+		child:Destroy()
+	end
+end
 
-Tab:Toggle({
-	Title = "Flow",
-	Value = false,
-	Callback = function(state)
-		SETTINGS.flow.on = state
-		if state and lastFlowBoard then autoFlow(lastFlowBoard) end
-	end,
-})
-Tab:Toggle({
-	Title = "Connect",
-	Value = false,
-	Callback = function(state)
-		SETTINGS.connect.on = state
-		if state and lastConnectBoard then autoConnect(lastConnectBoard) end
-	end,
-})
-Tab:Toggle({
-	Title = "Auto Lock",
-	Value = false,
-	Callback = function(state) SETTINGS.lock.on = state end,
-})
-Tab:Toggle({
-	Title = "Auto Gear",
-	Value = false,
-	Callback = function(state) SETTINGS.gear.on = state end,
-})
-Tab:Slider({
-	Title = "Gear interval (ms)",
-	Value = {Min = 10, Max = 1000, Default = 80},
-	Step = 10,
-	Callback = function(value) SETTINGS.gear.ms = value end,
-})
+local espHighlights = {}
+local gearCandidates = {}
+local gearPositions = {}
+local gearConnections = {}
+local gearSweepAt = 0
+local gearWasOn = false
+
+local function isGearTarget(inst)
+	return (inst:IsA("Model") or inst:IsA("BasePart")) and inst.Name:lower():find("gear", 1, true) ~= nil
+end
+
+local function positionOf(target)
+	local cached = gearPositions[target]
+	if cached then
+		return cached
+	end
+	local position = target:IsA("Model") and target:GetPivot().Position or target.Position
+	gearPositions[target] = position
+	return position
+end
+
+local function removeHighlight(target)
+	local highlight = espHighlights[target]
+	if highlight then
+		highlight:Destroy()
+		espHighlights[target] = nil
+	end
+end
+
+local function stopGearEsp()
+	for target in espHighlights do
+		removeHighlight(target)
+	end
+	table.clear(gearCandidates)
+	table.clear(gearPositions)
+end
+
+local function scanAllGears()
+	table.clear(gearPositions)
+	for _, inst in workspace:GetDescendants() do
+		if isGearTarget(inst) then
+			gearCandidates[inst] = true
+		end
+	end
+end
+
+local function refreshGearEsp()
+	local character = game.Players.LocalPlayer.Character
+	local root = character and character:FindFirstChild("HumanoidRootPart")
+	local origin = root and root.Position
+	for target in gearCandidates do
+		if not target.Parent then
+			gearCandidates[target] = nil
+			gearPositions[target] = nil
+			removeHighlight(target)
+		elseif not origin or (positionOf(target) - origin).Magnitude <= GEAR_ESP_RANGE then
+			local highlight = espHighlights[target]
+			if not highlight or not highlight.Parent then
+				highlight = Instance.new("Highlight")
+				highlight.Name = "BenchGearEsp"
+				highlight.Adornee = target
+				highlight.FillColor = Color3.fromRGB(160, 90, 255)
+				highlight.OutlineColor = Color3.fromRGB(225, 190, 255)
+				highlight.FillTransparency = 0.45
+				highlight.OutlineTransparency = 0
+				highlight.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop
+				highlight.Parent = workspace.CurrentCamera
+				espHighlights[target] = highlight
+			end
+		else
+			removeHighlight(target)
+		end
+	end
+end
+
+gearConnections[#gearConnections + 1] = workspace.DescendantAdded:Connect(function(inst)
+	if isGearTarget(inst) then
+		gearCandidates[inst] = true
+		gearPositions[inst] = nil
+	end
+end)
+gearConnections[#gearConnections + 1] = workspace.DescendantRemoving:Connect(function(inst)
+	if gearCandidates[inst] then
+		gearCandidates[inst] = nil
+		gearPositions[inst] = nil
+		removeHighlight(inst)
+	end
+end)
+
+task.spawn(function()
+	while running do
+		task.wait(GEAR_ESP_REFRESH)
+		local on = SETTINGS.gearEsp.on
+		if on then
+			if not gearWasOn or os.clock() - gearSweepAt > GEAR_ESP_SWEEP then
+				gearSweepAt = os.clock()
+				scanAllGears()
+			end
+			refreshGearEsp()
+		else
+			stopGearEsp()
+		end
+		gearWasOn = on
+	end
+end)
+
+-- ---------------------------------------------------------------------------
+-- simple custom UI
+-- ---------------------------------------------------------------------------
+local playerGui = game.Players.LocalPlayer:WaitForChild("PlayerGui")
+for _, child in playerGui:GetChildren() do
+	if child.Name == "GeneratorHelperUI" then
+		child:Destroy()
+	end
+end
+
+local gui = Instance.new("ScreenGui")
+gui.Name = "GeneratorHelperUI"
+gui.ResetOnSpawn = false
+gui.DisplayOrder = 60
+gui.Parent = playerGui
+
+local panel = Instance.new("Frame")
+panel.Name = "Panel"
+panel.AnchorPoint = Vector2.new(0, 1)
+panel.Position = UDim2.new(0, 12, 1, -110)
+panel.Size = UDim2.fromOffset(260, 204)
+panel.BackgroundColor3 = Color3.fromRGB(20, 22, 28)
+panel.BackgroundTransparency = 0.25
+panel.BorderSizePixel = 0
+panel.Parent = gui
+local panelCorner = Instance.new("UICorner")
+panelCorner.CornerRadius = UDim.new(0, 8)
+panelCorner.Parent = panel
+local panelStroke = Instance.new("UIStroke")
+panelStroke.Color = Color3.fromRGB(60, 66, 80)
+panelStroke.Transparency = 0.4
+panelStroke.Parent = panel
+
+local title = Instance.new("TextLabel")
+title.Position = UDim2.fromOffset(10, 6)
+title.Size = UDim2.new(1, -20, 0, 18)
+title.BackgroundTransparency = 1
+title.Font = Enum.Font.GothamBold
+title.TextSize = 13
+title.TextColor3 = Color3.fromRGB(230, 232, 238)
+title.TextXAlignment = Enum.TextXAlignment.Left
+title.Text = "Generator Helper"
+title.Parent = panel
+
+local function makeToggle(row, labelText, key)
+	local button = Instance.new("TextButton")
+	button.Name = labelText
+	button.Position = UDim2.fromOffset(10, 28 + (row - 1) * 34)
+	button.Size = UDim2.new(1, -20, 0, 28)
+	button.BackgroundColor3 = Color3.fromRGB(70, 74, 84)
+	button.AutoButtonColor = false
+	button.Font = Enum.Font.GothamMedium
+	button.TextSize = 13
+	button.TextColor3 = Color3.fromRGB(255, 255, 255)
+	button.Text = labelText .. ": OFF"
+	button.Parent = panel
+	local corner = Instance.new("UICorner")
+	corner.CornerRadius = UDim.new(0, 6)
+	corner.Parent = button
+
+	local function refresh()
+		local on = SETTINGS[key].on
+		button.Text = labelText .. ": " .. (on and "ON" or "OFF")
+		button.BackgroundColor3 = on and Color3.fromRGB(60, 170, 100) or Color3.fromRGB(70, 74, 84)
+	end
+
+	button.MouseButton1Click:Connect(function()
+		SETTINGS[key].on = not SETTINGS[key].on
+		refresh()
+		if SETTINGS[key].on then
+			if key == "flow" and lastFlowBoard then autoFlow(lastFlowBoard) end
+			if key == "connect" and lastConnectBoard then autoConnect(lastConnectBoard) end
+		end
+	end)
+	panel:SetAttribute("Toggle_" .. key, SETTINGS[key].on)
+	panel:GetAttributeChangedSignal("Toggle_" .. key):Connect(function()
+		SETTINGS[key].on = panel:GetAttribute("Toggle_" .. key) == true
+		refresh()
+	end)
+	refresh()
+	return button
+end
+
+makeToggle(1, "Flow", "flow")
+makeToggle(2, "Connect", "connect")
+makeToggle(3, "Auto Lock", "lock")
+makeToggle(4, "Auto Gear", "gear")
+makeToggle(5, "Gear ESP", "gearEsp")
+
+local draggingPanel = false
+local dragStart = nil
+local startPosition = nil
+panel.InputBegan:Connect(function(input)
+	if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+		draggingPanel = true
+		dragStart = input.Position
+		startPosition = panel.Position
+		input.Changed:Connect(function()
+			if input.UserInputState == Enum.UserInputState.End then
+				draggingPanel = false
+			end
+		end)
+	end
+end)
+UserInputService.InputChanged:Connect(function(input)
+	if draggingPanel and (input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch) then
+		local delta = input.Position - dragStart
+		panel.Position = UDim2.new(startPosition.X.Scale, startPosition.X.Offset + delta.X, startPosition.Y.Scale, startPosition.Y.Offset + delta.Y)
+	end
+end)
 
 log("Generator Helper ready")
 
 STATE.onCleanup(function()
 	running = false
 	heartbeat:Disconnect()
+	for _, connection in gearConnections do
+		pcall(function() connection:Disconnect() end)
+	end
+	stopGearEsp()
+	if gui then
+		gui:Destroy()
+	end
 	log("Generator Helper unloaded")
 end)
