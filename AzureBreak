@@ -10,7 +10,6 @@ local S = genv.__azureGrab or {}
 genv.__azureGrab = S
 S.gen = S.gen or 0
 
--- re-run: restaura el anterior antes de pisarlo
 if S.net and S.original then
     pcall(function()
         S.net.FireServerConnection = S.original
@@ -38,7 +37,7 @@ if S.net then
 
     local function scheduleUnanchor(n)
         task.delay(2, function()
-            if S.gen ~= n then return end -- hubo otro envio en el lapso
+            if S.gen ~= n then return end
             local char = LP.Character
             local hrp = char and char:FindFirstChild("HumanoidRootPart")
             if hrp then hrp.Anchored = false end
