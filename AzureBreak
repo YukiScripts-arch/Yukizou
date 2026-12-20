@@ -1,0 +1,76 @@
+-- Azure grab drop
+local DEPTH = 7000
+
+local Players = game:GetService("Players")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local LP = Players.LocalPlayer
+
+local genv = getgenv()
+local S = genv.__azureGrab or {}
+genv.__azureGrab = S
+S.gen = S.gen or 0
+
+-- re-run: restaura el anterior antes de pisarlo
+if S.net and S.original then
+    pcall(function()
+        S.net.FireServerConnection = S.original
+    end)
+end
+
+local networkFolder = ReplicatedStorage:FindFirstChild("Modules")
+    and ReplicatedStorage.Modules:FindFirstChild("Network")
+local networkModule = networkFolder and networkFolder:FindFirstChild("Network")
+
+if networkModule then
+    local oldIdentity = 8
+    pcall(function() oldIdentity = getidentity() end)
+
+    setthreadidentity(2)
+    pcall(function()
+        S.net = require(networkModule)
+    end)
+    setthreadidentity(oldIdentity)
+end
+
+if S.net then
+    S.original = S.net.FireServerConnection
+    local original = S.original
+
+    local function scheduleUnanchor(n)
+        task.delay(2, function()
+            if S.gen ~= n then return end -- hubo otro envio en el lapso
+            local char = LP.Character
+            local hrp = char and char:FindFirstChild("HumanoidRootPart")
+            if hrp then hrp.Anchored = false end
+            S.anchored = false
+        end)
+    end
+
+    S.net.FireServerConnection = function(...)
+        local args = table.pack(...)
+        local selfCall = args[1] == S.net
+        local base = selfCall and 2 or 1
+
+        local event = args[base]
+        local kind = args[base + 1]
+        local first = args[base + 2]
+
+        local char = LP.Character
+        local hrp = char and char:FindFirstChild("HumanoidRootPart")
+
+        if char and hrp
+            and char.Name == "Azure"
+            and event == LP.Name .. "AzureUpdateMouse"
+            and typeof(first) == "Vector3"
+        then
+            args[base + 2] = hrp.Position - Vector3.new(0, DEPTH, 0)
+
+            if not hrp.Anchored then hrp.Anchored = true end
+            S.anchored = true
+            S.gen += 1
+            scheduleUnanchor(S.gen)
+        end
+
+        return original(table.unpack(args, 1, args.n))
+    end
+end
