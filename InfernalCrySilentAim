@@ -1,0 +1,329 @@
+--[[
+    Infernal Cry Silent Aim (Sixer)
+    Redirects the Infernal Cry shockwave direction to a chosen survivor
+    without changing the animation or the visuals.
+    Modes: Nearest Survivor / Look / Lowest HP
+]]
+
+local Players = game:GetService("Players")
+local UserInputService = game:GetService("UserInputService")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+
+local LocalPlayer = Players.LocalPlayer
+local Camera = workspace.CurrentCamera
+
+local CONFIG = {
+	LowestHpMaxDistance = 250,
+}
+
+local Network = require(ReplicatedStorage.Modules.Network.Network)
+
+local SETTINGS = {enabled = false, mode = "nearest"}
+
+local function getSurvivors()
+	local list = {}
+	for _, player in Players:GetPlayers() do
+		if player ~= LocalPlayer then
+			local character = player.Character
+			local humanoid = character and character:FindFirstChildOfClass("Humanoid")
+			local root = character and character:FindFirstChild("HumanoidRootPart")
+			if humanoid and root and humanoid.Health > 0 then
+				table.insert(list, {
+					Player = player,
+					Character = character,
+					Root = root,
+					Humanoid = humanoid,
+					Position = root.Position,
+				})
+			end
+		end
+	end
+	return list
+end
+
+local function selectTarget()
+	local survivors = getSurvivors()
+	local myChar = LocalPlayer.Character
+	local myRoot = myChar and myChar:FindFirstChild("HumanoidRootPart")
+	if not myRoot then
+		return nil
+	end
+	local origin = myRoot.Position
+
+	if SETTINGS.mode == "nearest" then
+		local best, bestDist = nil, math.huge
+		for _, entry in survivors do
+			local dist = (entry.Position - origin).Magnitude
+			if dist < bestDist then
+				best, bestDist = entry, dist
+			end
+		end
+		return best
+	elseif SETTINGS.mode == "look" then
+		local look = Camera.CFrame.LookVector
+		local best, bestDot = nil, -math.huge
+		for _, entry in survivors do
+			local direction = entry.Position - Camera.CFrame.Position
+			if direction.Magnitude > 0.1 then
+				local dot = direction.Unit:Dot(look)
+				if dot > bestDot then
+					best, bestDot = entry, dot
+				end
+			end
+		end
+		if bestDot < 0.2 then
+			return nil
+		end
+		return best
+	elseif SETTINGS.mode == "lowest" then
+		local best, bestHp = nil, math.huge
+		for _, entry in survivors do
+			if (entry.Position - origin).Magnitude <= CONFIG.LowestHpMaxDistance then
+				local hp = entry.Humanoid.Health
+				if hp < bestHp then
+					best, bestHp = entry, hp
+				end
+			end
+		end
+		return best
+	end
+	return nil
+end
+
+local origFire = Network.FireServerConnection
+STATE.override(Network, "FireServerConnection", function(self, ...)
+	local args = {...}
+	if SETTINGS.enabled and typeof(args[1]) == "string" and args[1]:lower():find("666shockwave", 1, true) then
+		local target = selectTarget()
+		if target then
+			local myChar = LocalPlayer.Character
+			local myRoot = myChar and myChar:FindFirstChild("HumanoidRootPart")
+			if myRoot then
+				local direction = (target.Position - myRoot.Position)
+				if direction.Magnitude > 0.1 then
+					args[3] = direction.Unit
+				end
+			end
+		end
+	end
+	return origFire(self, table.unpack(args))
+end)
+
+-- UI
+local playerGui = LocalPlayer:WaitForChild("PlayerGui")
+for _, child in playerGui:GetChildren() do
+	if child.Name == "InfernalCryUI" then
+		child:Destroy()
+	end
+end
+
+local gui = Instance.new("ScreenGui")
+gui.Name = "InfernalCryUI"
+gui.ResetOnSpawn = false
+gui.DisplayOrder = 60
+gui.Parent = playerGui
+
+local panel = Instance.new("Frame")
+panel.Name = "Panel"
+panel.AnchorPoint = Vector2.new(0, 1)
+panel.Position = UDim2.new(0, 12, 1, -270)
+panel.Size = UDim2.fromOffset(240, 210)
+panel.BackgroundColor3 = Color3.fromRGB(20, 22, 28)
+panel.BackgroundTransparency = 0.25
+panel.BorderSizePixel = 0
+panel.Parent = gui
+local corner = Instance.new("UICorner")
+corner.CornerRadius = UDim.new(0, 8)
+corner.Parent = panel
+local stroke = Instance.new("UIStroke")
+stroke.Color = Color3.fromRGB(60, 66, 80)
+stroke.Transparency = 0.4
+stroke.Parent = panel
+
+local title = Instance.new("TextLabel")
+title.Position = UDim2.fromOffset(10, 6)
+title.Size = UDim2.new(1, -20, 0, 18)
+title.BackgroundTransparency = 1
+title.Font = Enum.Font.GothamBold
+title.TextSize = 13
+title.TextColor3 = Color3.fromRGB(230, 232, 238)
+title.TextXAlignment = Enum.TextXAlignment.Left
+title.Text = "Infernal Cry Silent Aim"
+title.Parent = panel
+
+local minimizeButton = Instance.new("TextButton")
+minimizeButton.Name = "Minimize"
+minimizeButton.Text = "-"
+minimizeButton.Font = Enum.Font.GothamBold
+minimizeButton.TextSize = 16
+minimizeButton.TextColor3 = Color3.fromRGB(200, 205, 215)
+minimizeButton.BackgroundColor3 = Color3.fromRGB(32, 36, 44)
+minimizeButton.AutoButtonColor = false
+minimizeButton.AnchorPoint = Vector2.new(1, 0)
+minimizeButton.Position = UDim2.new(1, -8, 0, 6)
+minimizeButton.Size = UDim2.fromOffset(22, 22)
+minimizeButton.Parent = panel
+local minimizeCorner = Instance.new("UICorner")
+minimizeCorner.CornerRadius = UDim.new(0, 6)
+minimizeCorner.Parent = minimizeButton
+
+local function makeButton(row, labelText)
+	local button = Instance.new("TextButton")
+	button.Name = labelText
+	button.Position = UDim2.fromOffset(10, 28 + (row - 1) * 34)
+	button.Size = UDim2.new(1, -20, 0, 28)
+	button.BackgroundColor3 = Color3.fromRGB(70, 74, 84)
+	button.AutoButtonColor = false
+	button.Font = Enum.Font.GothamMedium
+	button.TextSize = 13
+	button.TextColor3 = Color3.fromRGB(255, 255, 255)
+	button.Text = labelText
+	button.Parent = panel
+	local buttonCorner = Instance.new("UICorner")
+	buttonCorner.CornerRadius = UDim.new(0, 6)
+	buttonCorner.Parent = button
+	return button
+end
+
+local enableButton = makeButton(1, "Silent Aim: OFF")
+local nearestButton = makeButton(2, "Nearest Survivor")
+local lookButton = makeButton(3, "Look")
+local lowestButton = makeButton(4, "Lowest HP")
+
+local modeButtons = {nearest = nearestButton, look = lookButton, lowest = lowestButton}
+
+local function refresh()
+	enableButton.Text = "Silent Aim: " .. (SETTINGS.enabled and "ON" or "OFF")
+	enableButton.BackgroundColor3 = SETTINGS.enabled and Color3.fromRGB(60, 170, 100) or Color3.fromRGB(70, 74, 84)
+	for mode, button in modeButtons do
+		button.BackgroundColor3 = mode == SETTINGS.mode and Color3.fromRGB(90, 170, 255) or Color3.fromRGB(70, 74, 84)
+	end
+end
+
+enableButton.MouseButton1Click:Connect(function()
+	SETTINGS.enabled = not SETTINGS.enabled
+	refresh()
+end)
+for mode, button in modeButtons do
+	button.MouseButton1Click:Connect(function()
+		SETTINGS.mode = mode
+		refresh()
+	end)
+end
+
+panel:SetAttribute("Enabled", false)
+panel:SetAttribute("Mode", "nearest")
+panel:GetAttributeChangedSignal("Enabled"):Connect(function()
+	SETTINGS.enabled = panel:GetAttribute("Enabled") == true
+	refresh()
+end)
+panel:GetAttributeChangedSignal("Mode"):Connect(function()
+	local mode = panel:GetAttribute("Mode")
+	if typeof(mode) == "string" and modeButtons[mode] then
+		SETTINGS.mode = mode
+		refresh()
+	end
+end)
+
+local dragging = false
+local dragStart = nil
+local startPosition = nil
+panel.InputBegan:Connect(function(input)
+	if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+		dragging = true
+		dragStart = input.Position
+		startPosition = panel.Position
+		input.Changed:Connect(function()
+			if input.UserInputState == Enum.UserInputState.End then
+				dragging = false
+			end
+		end)
+	end
+end)
+UserInputService.InputChanged:Connect(function(input)
+	if dragging and (input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch) then
+		local delta = input.Position - dragStart
+		panel.Position = UDim2.new(startPosition.X.Scale, startPosition.X.Offset + delta.X, startPosition.Y.Scale, startPosition.Y.Offset + delta.Y)
+	end
+end)
+
+refresh()
+
+-- minimizer
+local ball = Instance.new("Frame")
+ball.Name = "Ball"
+ball.Visible = false
+ball.AnchorPoint = Vector2.new(0, 1)
+ball.Position = UDim2.new(0, 12, 1, -270)
+ball.Size = UDim2.fromOffset(44, 44)
+ball.BackgroundColor3 = Color3.fromRGB(20, 22, 28)
+ball.BackgroundTransparency = 0.2
+ball.BorderSizePixel = 0
+ball.Parent = gui
+local ballCorner = Instance.new("UICorner")
+ballCorner.CornerRadius = UDim.new(1, 0)
+ballCorner.Parent = ball
+local ballStroke = Instance.new("UIStroke")
+ballStroke.Color = Color3.fromRGB(60, 66, 80)
+ballStroke.Transparency = 0.4
+ballStroke.Parent = ball
+
+local ballButton = Instance.new("TextButton")
+ballButton.Name = "BallButton"
+ballButton.Text = "-"
+ballButton.Font = Enum.Font.GothamBold
+ballButton.TextSize = 20
+ballButton.TextColor3 = Color3.fromRGB(220, 224, 232)
+ballButton.BackgroundTransparency = 1
+ballButton.AutoButtonColor = false
+ballButton.Size = UDim2.fromScale(1, 1)
+ballButton.Parent = ball
+
+local minimized = false
+local syncingMinimized = false
+local function setMinimized(value)
+	minimized = value
+	panel.Visible = not value
+	ball.Visible = value
+	if not syncingMinimized then
+		syncingMinimized = true
+		panel:SetAttribute("Minimized", value)
+		syncingMinimized = false
+	end
+end
+
+minimizeButton.MouseButton1Click:Connect(function()
+	setMinimized(true)
+end)
+
+local ballDragging = false
+local ballDragStart = nil
+local ballStartPosition = nil
+ballButton.InputBegan:Connect(function(input)
+	if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+		ballDragging = true
+		ballDragStart = input.Position
+		ballStartPosition = ball.Position
+		input.Changed:Connect(function()
+			if input.UserInputState == Enum.UserInputState.End then
+				ballDragging = false
+				if (input.Position - ballDragStart).Magnitude < 6 then
+					setMinimized(false)
+				end
+			end
+		end)
+	end
+end)
+UserInputService.InputChanged:Connect(function(input)
+	if ballDragging and (input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch) then
+		local delta = input.Position - ballDragStart
+		ball.Position = UDim2.new(ballStartPosition.X.Scale, ballStartPosition.X.Offset + delta.X, ballStartPosition.Y.Scale, ballStartPosition.Y.Offset + delta.Y)
+	end
+end)
+
+panel:SetAttribute("Minimized", false)
+panel:GetAttributeChangedSignal("Minimized"):Connect(function()
+	if not syncingMinimized then
+		setMinimized(panel:GetAttribute("Minimized") == true)
+	end
+end)
